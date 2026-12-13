@@ -31,36 +31,27 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val APP_URL = "https://script.google.com/macros/s/AKfycbzmszpBOR1ZPAKoCFxQ3Vu5yW7CJz-sfh4uIq7Bs-zIor0OhFCPznf9fnmq3VG5WgPo6A/exec"
-        private val RUNTIME_PERMISSIONS = arrayOf(
-            Manifest.permission.CAMERA,
-            Manifest.permission.ACCESS_FINE_LOCATION,
-            Manifest.permission.ACCESS_COARSE_LOCATION
-        )
+        private val RUNTIME_PERMISSIONS = arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
     }
 
-    private val permissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
+    private val permissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         permissionRequestInFlight = false
         completePendingPermissions()
-        if (!has(Manifest.permission.CAMERA)) {
-            Toast.makeText(this, "Camera permission is required for LIVE GPS SELFIE.", Toast.LENGTH_LONG).show()
-        }
-        if (!hasLocation()) {
-            Toast.makeText(this, "Location permission is required for LIVE GPS SELFIE.", Toast.LENGTH_LONG).show()
-        }
+        if (!has(Manifest.permission.CAMERA)) Toast.makeText(this, "Camera permission is required for LIVE GPS SELFIE.", Toast.LENGTH_LONG).show()
+        if (!hasLocation()) Toast.makeText(this, "Location permission is required for LIVE GPS SELFIE.", Toast.LENGTH_LONG).show()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Color.rgb(11, 27, 49)
-        window.navigationBarColor = Color.rgb(11, 27, 49)
+        window.statusBarColor = Color.BLACK
+        window.navigationBarColor = Color.BLACK
         webView = WebView(this)
         setContentView(webView)
         configureWebView(webView)
         webView.loadUrl(APP_URL)
     }
 
+    @Suppress("DEPRECATION")
     private fun configureWebView(view: WebView) {
         view.setBackgroundColor(Color.WHITE)
         view.settings.apply {
@@ -72,8 +63,10 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(true)
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            useWideViewPort = true
-            loadWithOverviewMode = true
+            // Use the phone's CSS viewport rather than shrinking a desktop-width page.
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            textZoom = 110
             builtInZoomControls = false
             displayZoomControls = false
             setGeolocationEnabled(true)
@@ -84,133 +77,68 @@ class MainActivity : ComponentActivity() {
         view.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    val secureOrigin = request.origin.scheme.equals("https", ignoreCase = true)
-                    val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-                    if (!secureOrigin || !wantsCamera) {
-                        request.deny()
-                        return@runOnUiThread
-                    }
-                    if (has(Manifest.permission.CAMERA)) {
-                        request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
-                    } else {
-                        pendingWebRequests.add(request)
-                        requestRuntimePermissions()
-                    }
+                    val secure = request.origin.scheme.equals("https", true)
+                    val camera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (!secure || !camera) { request.deny(); return@runOnUiThread }
+                    if (has(Manifest.permission.CAMERA)) request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    else { pendingWebRequests.add(request); requestRuntimePermissions() }
                 }
             }
-
-            override fun onGeolocationPermissionsShowPrompt(
-                origin: String,
-                callback: GeolocationPermissions.Callback
-            ) {
+            override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) {
                 runOnUiThread {
-                    if (!origin.startsWith("https://", ignoreCase = true)) {
-                        callback.invoke(origin, false, false)
-                    } else if (hasLocation()) {
-                        callback.invoke(origin, true, false)
-                    } else {
-                        pendingGeoOrigin = origin
-                        pendingGeoCallback = callback
-                        requestRuntimePermissions()
-                    }
+                    if (!origin.startsWith("https://", true)) callback.invoke(origin, false, false)
+                    else if (hasLocation()) callback.invoke(origin, true, false)
+                    else { pendingGeoOrigin = origin; pendingGeoCallback = callback; requestRuntimePermissions() }
                 }
             }
-
-            override fun onCreateWindow(
-                view: WebView,
-                isDialog: Boolean,
-                isUserGesture: Boolean,
-                resultMsg: Message
-            ): Boolean {
+            override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val popup = WebView(this@MainActivity)
                 configureWebView(popup)
                 val frame = FrameLayout(this@MainActivity)
-                frame.addView(
-                    popup,
-                    FrameLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                )
-                popupDialog = AlertDialog.Builder(this@MainActivity)
-                    .setView(frame)
-                    .setOnDismissListener {
-                        popup.stopLoading()
-                        popup.loadUrl("about:blank")
-                        popup.destroy()
-                        if (popupWebView === popup) popupWebView = null
-                        popupDialog = null
-                    }
-                    .create()
+                frame.addView(popup, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+                popupDialog = AlertDialog.Builder(this@MainActivity).setView(frame).setOnDismissListener {
+                    popup.stopLoading(); popup.loadUrl("about:blank"); popup.destroy()
+                    if (popupWebView === popup) popupWebView = null
+                    popupDialog = null
+                }.create()
                 popupWebView = popup
                 popupDialog?.show()
-                val transport = resultMsg.obj as WebView.WebViewTransport
-                transport.webView = popup
+                (resultMsg.obj as WebView.WebViewTransport).webView = popup
                 resultMsg.sendToTarget()
                 return true
             }
-
-            override fun onCloseWindow(window: WebView) {
-                runOnUiThread { popupDialog?.dismiss() }
-            }
+            override fun onCloseWindow(window: WebView) { runOnUiThread { popupDialog?.dismiss() } }
         }
     }
 
-    private fun has(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
-
-    private fun hasLocation(): Boolean =
-        has(Manifest.permission.ACCESS_FINE_LOCATION) ||
-            has(Manifest.permission.ACCESS_COARSE_LOCATION)
-
+    private fun has(permission: String) = ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
+    private fun hasLocation() = has(Manifest.permission.ACCESS_FINE_LOCATION) || has(Manifest.permission.ACCESS_COARSE_LOCATION)
     private fun requestRuntimePermissions() {
         if (permissionRequestInFlight) return
         val missing = RUNTIME_PERMISSIONS.filter { !has(it) }
-        if (missing.isEmpty()) {
-            completePendingPermissions()
-        } else {
-            permissionRequestInFlight = true
-            permissionLauncher.launch(missing.toTypedArray())
-        }
+        if (missing.isEmpty()) completePendingPermissions()
+        else { permissionRequestInFlight = true; permissionLauncher.launch(missing.toTypedArray()) }
     }
-
     private fun completePendingPermissions() {
         val iterator = pendingWebRequests.iterator()
         while (iterator.hasNext()) {
-            val request = iterator.next()
-            if (has(Manifest.permission.CAMERA) &&
-                request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
-                request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
-            } else {
-                request.deny()
-            }
+            val req = iterator.next()
+            if (has(Manifest.permission.CAMERA) && req.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) req.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) else req.deny()
             iterator.remove()
         }
-        pendingGeoCallback?.let { callback ->
-            val origin = pendingGeoOrigin ?: APP_URL
-            callback.invoke(origin, hasLocation(), false)
-        }
+        pendingGeoCallback?.let { it.invoke(pendingGeoOrigin ?: APP_URL, hasLocation(), false) }
         pendingGeoCallback = null
         pendingGeoOrigin = null
     }
-
     @Deprecated("Deprecated in Android API")
     override fun onBackPressed() {
-        if (popupDialog?.isShowing == true) {
-            popupDialog?.dismiss()
-        } else if (::webView.isInitialized && webView.canGoBack()) {
-            webView.goBack()
-        } else {
-            super.onBackPressed()
-        }
+        if (popupDialog?.isShowing == true) popupDialog?.dismiss()
+        else if (::webView.isInitialized && webView.canGoBack()) webView.goBack()
+        else super.onBackPressed()
     }
-
     override fun onDestroy() {
         popupDialog?.dismiss()
-        if (::webView.isInitialized) {
-            webView.stopLoading()
-            webView.destroy()
-        }
+        if (::webView.isInitialized) { webView.stopLoading(); webView.destroy() }
         super.onDestroy()
     }
 }
