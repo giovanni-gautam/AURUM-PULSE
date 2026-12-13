@@ -15,6 +15,7 @@ class MainActivity : ComponentActivity() {
     private var pendingRequest: PermissionRequest? = null
     private var geoCallback: GeolocationPermissions.Callback? = null
     private var geoOrigin: String? = null
+    private var portalLoaded = false
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
         if (!has(Manifest.permission.CAMERA)) {
             Toast.makeText(this, "Camera permission is required for LIVE GPS SELFIE.", Toast.LENGTH_LONG).show()
         }
+        if (!portalLoaded) loadPortal()
     }
 
     companion object {
@@ -54,14 +56,15 @@ class MainActivity : ComponentActivity() {
         webView.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread {
-                    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
-                        if (has(Manifest.permission.CAMERA)) {
-                            request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
-                        } else {
-                            pendingRequest = request
-                            askPermissions()
-                        }
-                    } else request.deny()
+                    val wantsCamera = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                    if (wantsCamera && has(Manifest.permission.CAMERA)) {
+                        request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+                    } else if (wantsCamera) {
+                        pendingRequest = request
+                        askPermissions()
+                    } else {
+                        request.deny()
+                    }
                 }
             }
 
@@ -74,6 +77,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+
+        // Ask Android for camera and location access before opening the portal.
+        val missing = PERMISSIONS.filter { !has(it) }
+        if (missing.isNotEmpty()) {
+            permissionLauncher.launch(missing.toTypedArray())
+        } else {
+            loadPortal()
+        }
+    }
+
+    private fun loadPortal() {
+        if (portalLoaded) return
+        portalLoaded = true
         webView.loadUrl(APP_URL)
     }
 
@@ -91,9 +107,12 @@ class MainActivity : ComponentActivity() {
 
     private fun finishPending() {
         pendingRequest?.let { request ->
-            if (has(Manifest.permission.CAMERA)) {
+            if (has(Manifest.permission.CAMERA) &&
+                request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) {
                 request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
-            } else request.deny()
+            } else {
+                request.deny()
+            }
             pendingRequest = null
         }
         geoCallback?.invoke(geoOrigin ?: APP_URL, hasLocation(), false)
