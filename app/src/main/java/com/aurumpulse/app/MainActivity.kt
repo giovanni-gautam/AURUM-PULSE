@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
             loadWithOverviewMode = true
             builtInZoomControls = false
             displayZoomControls = false
-            geolocationEnabled = true
+            setGeolocationEnabled(true)
         }
         view.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(v: WebView, request: WebResourceRequest): Boolean = false
